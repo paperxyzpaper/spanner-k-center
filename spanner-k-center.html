@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Spanner + Randomized MIS for Continuous k-Center (two plots & tables)</title>
+<style>
+  :root{ --bg:#fff; --ink:#0b1220; --muted:#475569; --grid:#e5e7eb; }
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.35 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,"Helvetica Neue","Noto Sans",sans-serif}
+  .cols{display:grid;grid-template-columns:340px 1fr 460px;height:100%}
+  .col{border-right:1px solid #e5e7eb;overflow:auto}
+  .col:last-child{border-right:none}
+  h2{margin:16px 16px 8px;font-size:18px}
+  .section{padding:12px 16px;border-top:1px solid #e5e7eb}
+  label{display:block;margin:8px 0 6px;color:var(--muted)}
+  input,select,button{padding:8px 10px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;color:var(--ink)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .btn{background:#111827;color:#fff;border:1px solid #111827;cursor:pointer}
+  .btn.alt{background:#f8fafc;color:#111827;border-color:#cbd5e1}
+  svg{width:100%;height:340px;border-top:1px solid #e5e7eb}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  th,td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left;vertical-align:top}
+  .legend{display:flex;flex-wrap:wrap;gap:8px}
+  .color{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid #e5e7eb;border-radius:999px;background:#fff}
+  .muted{color:var(--muted)}
+  .two-plots{display:grid;grid-template-rows:auto auto}
+  .tblwrap{max-height:220px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px}
+  .hidden{display:none}
+  .hint{font-size:12px;color:#64748b;margin-top:4px}
+  .mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono","Courier New", monospace}
+</style>
+</head>
+<body>
+<div class="cols">
+  <!-- Left: controls -->
+  <div class="col">
+    <h2>Input & Controls</h2>
+    <div class="section">
+      <label>Number of points n (1–1000)</label>
+      <input type="number" id="nPts" value="100" min="1" max="1000" style="width:120px"/>
+      <label>Centers k</label>
+      <input type="number" id="kCtr" value="6" min="1" max="1000" style="width:120px"/>
+
+      <div class="row">
+        <div>
+          <label>Seed</label>
+          <input type="number" id="seed" value="1" min="0" max="2147483647" style="width:120px"/>
+        </div>
+        <div>
+          <label>Spanner k-NN degree</label>
+          <input type="number" id="deg" value="12" min="2" max="40" style="width:140px"/>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Binary search iters</label>
+          <input type="number" id="iters" value="26" min="1" max="40" style="width:140px"/>
+        </div>
+        <div>
+          <label>Draw coverage discs</label>
+          <select id="drawDiscs" style="width:140px"><option>Yes</option><option>No</option></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Show point IDs</label>
+          <select id="showIds" style="width:140px"><option>No</option><option>Yes</option></select>
+        </div>
+        <div>
+          <label>Extra tables</label>
+          <select id="extraTables" style="width:140px"><option>Hide</option><option>Show</option></select>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label>Center domain</label>
+          <select id="centerDomain" style="width:200px">
+            <option>Vertices</option>
+            <option>Edge midpoints</option>
+            <option>Edge samples (m per edge)</option>
+          </select>
+        </div>
+        <div>
+          <label>Deterministic MIS</label>
+          <select id="detMIS" style="width:120px"><option>On</option><option>Off</option></select>
+        </div>
+      </div>
+
+      <!-- Edge sampling controls -->
+      <div id="edgeParams" class="row hidden">
+        <div>
+          <label>m (samples per edge)</label>
+          <input type="number" id="mPerEdge" value="3" min="1" max="20" style="width:140px"/>
+        </div>
+        <div>
+          <label>Include endpoints</label>
+          <select id="includeEnds" style="width:140px"><option>Yes</option><option>No</option></select>
+        </div>
+        <div class="hint">Centers can be at any sample t ∈ [0,1]; when “Yes”, t=0 and t=1 (edge endpoints) are included.</div>
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btnRun">Run demo</button>
+        <button class="btn alt" id="btnReroll">Reroll points</button>
+      </div>
+
+      <p class="muted" style="margin-top:8px">
+        Note: the method finds the smallest radius R where a maximal 2R-packing has size ≤ k.
+        It may return fewer than k centers if that already covers all points at R*.
+      </p>
+    </div>
+
+    <h2>Legend</h2>
+    <div class="section legend" id="legendBar"></div>
+  </div>
+
+  <!-- Middle: two plots -->
+  <div class="col two-plots">
+    <div class="section" style="border-top:none">
+      <div><b>Plot A · Spanner preview (H)</b></div>
+      <svg id="svgA" viewBox="0 0 900 340">
+        <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+        <g id="edgesA"></g>
+        <g id="pointsA"></g>
+      </svg>
+    </div>
+    <div class="section" style="padding-top:0">
+      <div><b>Plot B · Final result (coverage discs + centers + colored points)</b></div>
+      <svg id="svgB" viewBox="0 0 900 340">
+        <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
+        <g id="edgesB"></g>
+        <g id="discsB"></g>
+        <g id="pointsB"></g>
+        <g id="labelsB"></g>
+        <g id="centersB"></g>
+      </svg>
+    </div>
+  </div>
+
+  <!-- Right: tables -->
+  <div class="col">
+    <h2>Table ① · Timings</h2>
+    <div class="section tblwrap">
+      <table id="tblTime"><thead>
+        <tr><th>Step</th><th>ms</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+
+    <h2>Table ② · MIS passes</h2>
+    <div class="section tblwrap">
+      <table id="tblPass"><thead>
+        <tr><th>iter</th><th>R</th><th>|C|</th><th>ms</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+
+    <h2>Center Summary (at R*)</h2>
+    <div class="section tblwrap">
+      <table id="centerSummary"><thead>
+        <tr><th>center</th><th>type</th><th>pos</th><th>#points</th><th>point IDs</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+
+    <h2>Coverage within 2R* (point → centers)</h2>
+    <div class="section tblwrap">
+      <table id="tblCover"><thead>
+        <tr><th>#</th><th>covered by centers</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+
+    <div id="extraWrap" class="hidden">
+      <h2>Assignment (nearest center at R*)</h2>
+      <div class="section tblwrap">
+        <table id="tblAssign"><thead>
+          <tr><th>#</th><th>center</th><th>dist</th></tr>
+        </thead><tbody></tbody></table>
+      </div>
+
+      <h2>Distance matrix (spanner shortest paths)</h2>
+      <div class="section tblwrap" id="matWrap">
+        <table id="tblMat"><thead></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ========= Utils ========= */
+function RNG(seed=1){let s=seed>>>0; return ()=>{s=(s*1664525+1013904223)>>>0; return (s>>>0)/4294967296}}
+function dist(a,b){const dx=a.x-b.x, dy=a.y-b.y; return Math.hypot(dx,dy)}
+function clamp(x,l,h){return Math.max(l,Math.min(h,x))}
+const COLORS=['#ef4444','#0ea5e9','#22c55e','#f59e0b','#a855f7','#14b8a6','#fb7185','#60a5fa','#10b981','#fbbf24'];
+
+/* ========= State ========= */
+let P=[], G=[], n=100, k=6, seed=1, deg=12, BS=26, drawDiscs=true, showIds=false;
+let centerDomain='Vertices'; // 'Vertices' | 'Edge midpoints' | 'Edge samples (m per edge)'
+let detMIS=true;
+let mPerEdge=3, includeEnds=true;
+let lastBest=null;
+let allPairs=null;
+let Candidates=[];
+
+/* ========= DOM ========= */
+const edgesA=document.getElementById('edgesA');
+const pointsA=document.getElementById('pointsA');
+const edgesB=document.getElementById('edgesB');
+const discsB=document.getElementById('discsB');
+const pointsB=document.getElementById('pointsB');
+const labelsB=document.getElementById('labelsB');
+const centersB=document.getElementById('centersB');
+const legendBar=document.getElementById('legendBar');
+const tblTime=document.getElementById('tblTime').querySelector('tbody');
+const tblPass=document.getElementById('tblPass').querySelector('tbody');
+const tblAssign=document.getElementById('tblAssign').querySelector('tbody');
+const tblMat=document.getElementById('tblMat');
+const tblCover=document.getElementById('tblCover').querySelector('tbody');
+const centerSummary=document.getElementById('centerSummary').querySelector('tbody');
+const extraWrap=document.getElementById('extraWrap');
+const edgeParams=document.getElementById('edgeParams');
+
+/* ========= Data ========= */
+function reroll(){
+  const r=RNG(seed);
+  P=Array.from({length:n},()=>({x:30+r()*840, y:30+r()*280}));
+}
+
+function buildSpanner(){
+  const t0=performance.now();
+  G=Array.from({length:n},()=>[]);
+  for(let i=0;i<n;i++){
+    const arr=[];
+    for(let j=0;j<n;j++){ if(i===j) continue; arr.push([j, dist(P[i],P[j])]); }
+    arr.sort((a,b)=>a[1]-b[1]);
+    const m=Math.min(deg,arr.length);
+    for(let t=0;t<m;t++){
+      const [j,w]=arr[t];
+      G[i].push({to:j,w});
+      G[j].push({to:i,w});
+    }
+  }
+  return {ms:performance.now()-t0};
+}
+
+/* Dijkstra on spanner */
+function dijkstra(src, cap=Infinity){
+  const D=new Float64Array(n); D.fill(Infinity); D[src]=0;
+  const used=new Uint8Array(n);
+  for(let it=0;it<n;it++){
+    let u=-1, best=Infinity;
+    for(let v=0;v<n;v++){ if(!used[v] && D[v]<best){best=D[v]; u=v;} }
+    if(u<0 || best>cap) break;
+    used[u]=1;
+    for(const e of G[u]){
+      const nd=D[u]+e.w;
+      if(nd<D[e.to] && nd<=cap) D[e.to]=nd;
+    }
+  }
+  return D;
+}
+
+/* All-pairs spanner distances + max distance */
+function buildAllPairs(){
+  let maxD=0;
+  allPairs=Array.from({length:n},()=>new Float64Array(n));
+  for(let i=0;i<n;i++){
+    const di=dijkstra(i);
+    allPairs[i].set(di);
+    for(let j=0;j<n;j++) if(di[j]<Infinity) maxD=Math.max(maxD, di[j]);
+  }
+  return maxD;
+}
+
+/* ===== Candidate centers ===== */
+function buildCandidates(){
+  Candidates.length=0;
+  if(centerDomain==='Vertices'){
+    for(let i=0;i<n;i++) Candidates.push({type:'v', id:i, priority:1e6}); // 顶点优先级最低
+    return;
+  }
+  // collect undirected unique edges
+  const E=[];
+  const seen=new Set();
+  for(let u=0;u<n;u++){
+    for(const e of G[u]){
+      const v=e.to; const key=u<v?u+'-'+v:v+'-'+u;
+      if(seen.has(key)) continue; seen.add(key);
+      E.push([u,v,e.w]);
+    }
+  }
+  if(centerDomain==='Edge midpoints'){
+    for(const [u,v,L] of E){
+      const x=(P[u].x+P[v].x)/2, y=(P[u].y+P[v].y)/2;
+      Candidates.push({type:'e', u, v, len:L, t:0.5, x, y, priority:0}); // 中点最高优先
+    }
+    return;
+  }
+  // Edge samples (m per edge)
+  const m=Math.max(1, Math.min(20, mPerEdge|0));
+  const incEnds=includeEnds;
+  for(const [u,v,L] of E){
+    const ux=P[u].x, uy=P[u].y, vx=P[v].x, vy=P[v].y;
+    const Ts=[];
+    if(incEnds) Ts.push(0);
+    if(m===1){ Ts.push(0.5); }
+    else{ for(let i=0;i<m;i++){ Ts.push((i+1)/(m+1)); } }
+    if(incEnds) Ts.push(1);
+    const uniq=[...new Set(Ts)].sort((a,b)=>a-b);
+    for(const t of uniq){
+      const x = ux + (vx-ux)*t;
+      const y = uy + (vy-uy)*t;
+      // priority 越小越优先：离中点越近越优先；端点 ~ 0.5
+      const pri = Math.abs(t-0.5);
+      Candidates.push({type:'e', u, v, len:L, t, x, y, priority:pri});
+    }
+  }
+}
+
+/* ===== 直径边优先：将直径对所在边的中点/采样设为最高优先级 ===== */
+function boostDiameterMidpoint(){
+  // 1) 找 spanner 距离的直径对 (p,q)
+  let p=0, q=0, maxd=-1;
+  for(let i=0;i<n;i++){
+    for(let j=i+1;j<n;j++){
+      const d=allPairs[i][j];
+      if(d>maxd){ maxd=d; p=i; q=j; }
+    }
+  }
+  // 2) 对候选中属于 (p,q) 的边：中点 priority=-2，其它采样 priority=-1
+  for(const c of Candidates){
+    if(c.type==='e'){
+      const isPQ = (c.u===p && c.v===q) || (c.u===q && c.v===p);
+      if(isPQ){
+        if(Math.abs(c.t-0.5) < 1e-9) c.priority = -2;
+        else c.priority = Math.min(c.priority, -1);
+      }
+    }
+  }
+}
+
+/* ===== Distances for any candidate ===== */
+function candToVertexDist(c, x){
+  if(c.type==='v') return allPairs[c.id][x];
+  const t=c.t, L=c.len;
+  return Math.min(allPairs[c.u][x] + t*L, allPairs[c.v][x] + (1-t)*L);
+}
+function candToCandDist(c1, c2){
+  if(c1.type==='v' && c2.type==='v') return allPairs[c1.id][c2.id];
+  if(c1.type==='v' && c2.type==='e'){
+    const t2=c2.t, L2=c2.len;
+    return Math.min(allPairs[c1.id][c2.u] + t2*L2, allPairs[c1.id][c2.v] + (1-t2)*L2);
+  }
+  if(c1.type==='e' && c2.type==='v'){
+    const t1=c1.t, L1=c1.len;
+    return Math.min(allPairs[c1.u][c2.id] + t1*L1, allPairs[c1.v][c2.id] + (1-t1)*L1);
+  }
+  const t1=c1.t, L1=c1.len, t2=c2.t, L2=c2.len;
+  const a1=c1.u, b1=c1.v, a2=c2.u, b2=c2.v;
+  return Math.min(
+    t1*L1 + allPairs[a1][a2] + t2*L2,
+    t1*L1 + allPairs[a1][b2] + (1-t2)*L2,
+    (1-t1)*L1 + allPairs[b1][a2] + t2*L2,
+    (1-t1)*L1 + allPairs[b1][b2] + (1-t2)*L2
+  );
+}
+
+/* ===== MIS on 2R-conflict graph over candidates (中点/直径优先) ===== */
+function MIS_radius(R){
+  // 1) 按 priority 升序（数值越小越优先）
+  const idxs=[...Candidates.keys()].sort((a,b)=>
+    Candidates[a].priority - Candidates[b].priority
+  );
+
+  // 2) 同优先级桶内做可复现洗牌（或非确定随机）
+  if(detMIS){
+    const r=RNG(seed+999);
+    let i=0;
+    while(i<idxs.length){
+      let j=i+1;
+      while(j<idxs.length &&
+            Math.abs(Candidates[idxs[j]].priority - Candidates[idxs[i]].priority) < 1e-12) j++;
+      for(let p=j-1; p>i; p--){
+        const q=i + Math.floor(r()*(p-i+1));
+        [idxs[p], idxs[q]] = [idxs[q], idxs[p]];
+      }
+      i=j;
+    }
+  }else{
+    for(let i=idxs.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [idxs[i],idxs[j]]=[idxs[j],idxs[i]];
+    }
+  }
+
+  // 3) 标准 2R 冲突 MIS
+  const chosen=[], banned=new Uint8Array(Candidates.length);
+  for(const id of idxs){
+    if(banned[id]) continue;
+    chosen.push(id);
+    for(let j=0; j<Candidates.length; j++){
+      if(banned[j]) continue;
+      const d=candToCandDist(Candidates[id], Candidates[j]);
+      if(d < 2*R - 1e-9) banned[j]=1;
+    }
+    banned[id]=0;
+  }
+  return chosen;
+}
+
+/* ===== Feasibility test ===== */
+function feasible(R){
+  const Cidx = MIS_radius(R);
+  const ok   = Cidx.length <= k;
+
+  // 总是为每个点分配最近中心
+  const assign=new Array(n).fill(-1);
+  const dists=new Float64Array(n); dists.fill(Infinity);
+  for(let ci=0; ci<Cidx.length; ci++){
+    const c=Candidates[Cidx[ci]];
+    for(let v=0; v<n; v++){
+      const dv = candToVertexDist(c, v);
+      if(dv < dists[v]){ dists[v]=dv; assign[v]=ci; }
+    }
+  }
+  return {ok, Cidx, assign, dists, R};
+}
+
+/* ===== Search minimal feasible R ===== */
+function solve(){
+  const t0=performance.now();
+  const tMax0=performance.now();
+  const maxD=buildAllPairs();
+  const msMax=performance.now()-tMax0;
+
+  buildCandidates();
+  boostDiameterMidpoint();   // —— 让直径边（全局最长对）的中点/采样优先
+
+  let lo=0, hi=maxD, best=null, passes=[], msMISsum=0;
+  for(let it=0; it<BS; it++){
+    const mid=(lo+hi)/2;
+    const s0=performance.now();
+    const res=feasible(mid);
+    const s1=performance.now();
+    const rec={iter:it+1, R:mid, MIS:res.Cidx.length, ms:(s1-s0)};
+    passes.push(rec); msMISsum += rec.ms;
+    if(res.ok){ best=res; hi=mid; } else { lo=mid; }
+  }
+  const msTotal=performance.now()-t0;
+  return {best, passes, ms:{max:msMax, mis:msMISsum, total:msTotal}};
+}
+
+/* ========= Drawing ========= */
+function drawSpannerPreview(){
+  edgesA.innerHTML=''; pointsA.innerHTML='';
+  const seen=new Set();
+  for(let u=0;u<n;u++){
+    for(const e of G[u]){
+      const v=e.to;
+      const key=u<v?u+'-'+v:v+'-'+u;
+      if(seen.has(key)) continue; seen.add(key);
+      const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+      l.setAttribute('x1',P[u].x); l.setAttribute('y1',P[u].y);
+      l.setAttribute('x2',P[v].x); l.setAttribute('y2',P[v].y);
+      l.setAttribute('stroke','#e5e7eb'); l.setAttribute('stroke-width','1');
+      edgesA.appendChild(l);
+    }
+  }
+  for(let i=0;i<n;i++){
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',P[i].x); c.setAttribute('cy',P[i].y);
+    c.setAttribute('r',3.5); c.setAttribute('fill','#111827');
+    pointsA.appendChild(c);
+  }
+}
+
+function drawFinal(best){
+  edgesB.innerHTML=''; pointsB.innerHTML=''; discsB.innerHTML=''; labelsB.innerHTML=''; centersB.innerHTML='';
+  const seen=new Set();
+  for(let u=0;u<n;u++){
+    for(const e of G[u]){
+      const v=e.to;
+      const key=u<v?u+'-'+v:v+'-'+u;
+      if(seen.has(key)) continue; seen.add(key);
+      const l=document.createElementNS('http://www.w3.org/2000/svg','line');
+      l.setAttribute('x1',P[u].x); l.setAttribute('y1',P[u].y);
+      l.setAttribute('x2',P[v].x); l.setAttribute('y2',P[v].y);
+      l.setAttribute('stroke','#e5e7eb'); l.setAttribute('stroke-width','1');
+      edgesB.appendChild(l);
+    }
+  }
+  for(let i=0;i<n;i++){
+    const a=best?best.assign[i]:-1;
+    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+    c.setAttribute('cx',P[i].x); c.setAttribute('cy',P[i].y);
+    c.setAttribute('r',3.8);
+    if(a>=0){ c.setAttribute('fill',COLORS[a%COLORS.length]); }
+    else{ c.setAttribute('fill','#111827'); c.setAttribute('stroke','#374151'); c.setAttribute('stroke-width','0.8'); }
+    pointsB.appendChild(c);
+    if(showIds){
+      const t=document.createElementNS('http://www.w3.org/2000/svg','text');
+      t.setAttribute('x',P[i].x+6); t.setAttribute('y',P[i].y-6);
+      t.setAttribute('font-size','11'); t.setAttribute('fill','#111827'); t.textContent=i;
+      labelsB.appendChild(t);
+    }
+  }
+  if(best && drawDiscs){
+    for(let i=0;i<best.Cidx.length;i++){
+      const C=Candidates[best.Cidx[i]];
+      const cx=(C.type==='v')?P[C.id].x:C.x;
+      const cy=(C.type==='v')?P[C.id].y:C.y;
+      const circ=document.createElementNS('http://www.w3.org/2000/svg','circle');
+      circ.setAttribute('cx',cx); circ.setAttribute('cy',cy);
+      circ.setAttribute('r', 2*best.R);  /* 2R discs */
+      circ.setAttribute('fill',COLORS[i%COLORS.length]);
+      circ.setAttribute('opacity','0.12');
+      discsB.appendChild(circ);
+    }
+  }
+  legendBar.innerHTML='';
+  if(best){
+    for(let i=0;i<best.Cidx.length;i++){
+      const C=Candidates[best.Cidx[i]];
+      const cx=(C.type==='v')?P[C.id].x:C.x;
+      const cy=(C.type==='v')?P[C.id].y:C.y;
+      const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');
+      dot.setAttribute('cx',cx); dot.setAttribute('cy',cy);
+      dot.setAttribute('r',6); dot.setAttribute('fill',COLORS[i%COLORS.length]);
+      dot.setAttribute('stroke','#0b1220'); dot.setAttribute('stroke-width','1.5');
+      centersB.appendChild(dot);
+      const span=document.createElement('span'); span.className='color';
+      span.innerHTML=`<svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="${COLORS[i%COLORS.length]}"/></svg> center ${i}`;
+      legendBar.appendChild(span);
+    }
+  }
+}
+
+/* ========= Tables ========= */
+function fillTimings(msObj, genMs, buildMs){
+  tblTime.innerHTML='';
+  const push=(name,ms)=>{ const tr=document.createElement('tr'); tr.innerHTML=`<td>${name}</td><td>${ms.toFixed(2)}</td>`; tblTime.appendChild(tr); };
+  push('Generate points', genMs);
+  push('Build k-NN spanner', buildMs);
+  push('Compute all-pairs on spanner', msObj.max);
+  push('Binary search + MIS passes', msObj.mis);
+  push('TOTAL', msObj.total);
+}
+function fillPasses(passes){
+  tblPass.innerHTML='';
+  for(const p of passes){
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${p.iter}</td><td>${p.R.toFixed(3)}</td><td>${p.MIS}</td><td>${p.ms.toFixed(2)}</td>`;
+    tblPass.appendChild(tr);
+  }
+}
+function fillAssign(best){
+  tblAssign.innerHTML='';
+  if(!best) return;
+  for(let i=0;i<n;i++){
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${i}</td><td>${best.assign[i]}</td><td>${isFinite(best.dists[i])?best.dists[i].toFixed(2):'∞'}</td>`;
+    tblAssign.appendChild(tr);
+  }
+}
+function fillCenterSummaryAndCoverage(best){
+  centerSummary.innerHTML='';
+  tblCover.innerHTML='';
+  if(!best) return;
+  const groups = Array.from({length:best.Cidx.length}, ()=>[]);
+  for(let v=0; v<n; v++){
+    const a=best.assign[v];
+    if(a>=0) groups[a].push(v);
+  }
+  for(let ci=0; ci<best.Cidx.length; ci++){
+    const C=Candidates[best.Cidx[ci]];
+    const type = (C.type==='v')?'vertex':'edge';
+    const pos  = (C.type==='v')
+      ? `v${C.id} @ (${P[C.id].x.toFixed(1)}, ${P[C.id].y.toFixed(1)})`
+      : `(${C.u}-${C.v}, t=${C.t.toFixed(2)}) @ (${C.x.toFixed(1)}, ${C.y.toFixed(1)})`;
+    const pts  = groups[ci].join(' ');
+    const tr=document.createElement('tr');
+    tr.innerHTML = `<td class="mono" style="color:${COLORS[ci%COLORS.length]}">center ${ci}</td>`+
+                   `<td>${type}</td><td class="mono">${pos}</td>`+
+                   `<td>${groups[ci].length}</td><td class="mono">${pts}</td>`;
+    centerSummary.appendChild(tr);
+  }
+
+  // Coverage within 2R*
+  const TH = 2*best.R + 1e-9;
+  for(let v=0; v<n; v++){
+    const covers=[];
+    let nearestIdx = best.assign[v];
+    let nearestDist = best.dists[v];
+
+    for(let ci=0; ci<best.Cidx.length; ci++){
+      const C=Candidates[best.Cidx[ci]];
+      const dv=candToVertexDist(C, v);
+      if(dv <= TH) covers.push(`c${ci}(${dv.toFixed(2)})`);
+    }
+    if(covers.length===0){
+      const tag = nearestDist <= TH ? '' : ' [>2R]';
+      covers.push(`c${nearestIdx}(${nearestDist.toFixed(2)})${tag}`);
+    }
+    const tr=document.createElement('tr');
+    tr.innerHTML = `<td>${v}</td><td class="mono">${covers.join('  ')}</td>`;
+    tblCover.appendChild(tr);
+  }
+}
+function fillMatrix(){
+  const show = (document.getElementById('extraTables').value==='Show') && n<=120;
+  const head = tblMat.querySelector('thead');
+  const body = tblMat.querySelector('tbody');
+  head.innerHTML=''; body.innerHTML='';
+  if(!show) return;
+  head.innerHTML='<tr><th></th>'+Array.from({length:n},(_,j)=>`<th>${j}</th>`).join('')+'</tr>';
+  for(let i=0;i<n;i++){
+    const row=document.createElement('tr');
+    let html=`<td><b>${i}</b></td>`;
+    for(let j=0;j<n;j++) html+=`<td>${isFinite(allPairs[i][j])?allPairs[i][j].toFixed(1):'∞'}</td>`;
+    row.innerHTML=html; body.appendChild(row);
+  }
+}
+
+/* ========= Orchestration ========= */
+function runAll(){
+  n=+document.getElementById('nPts').value;
+  k=clamp(+document.getElementById('kCtr').value,1,n);
+  seed=+document.getElementById('seed').value;
+  deg=+document.getElementById('deg').value;
+  BS=+document.getElementById('iters').value;
+  drawDiscs = (document.getElementById('drawDiscs').value==='Yes');
+  showIds   = (document.getElementById('showIds').value==='Yes');
+  centerDomain = document.getElementById('centerDomain').value;
+  detMIS = (document.getElementById('detMIS').value==='On');
+  mPerEdge = +document.getElementById('mPerEdge').value;
+  includeEnds = (document.getElementById('includeEnds').value==='Yes');
+  const extra = (document.getElementById('extraTables').value==='Show');
+  extraWrap.classList.toggle('hidden', !extra);
+  edgeParams.classList.toggle('hidden', centerDomain !== 'Edge samples (m per edge)');
+
+  const t0=performance.now();
+  reroll();
+  const msGen=performance.now()-t0;
+
+  const s1=buildSpanner();
+  drawSpannerPreview();
+
+  const s2=solve();
+  lastBest=s2.best;
+
+  drawFinal(s2.best);
+  fillTimings(s2.ms, msGen, s1.ms);
+  fillPasses(s2.passes);
+  fillAssign(s2.best);
+  fillCenterSummaryAndCoverage(s2.best);
+  fillMatrix();
+}
+
+/* ========= Events ========= */
+document.getElementById('btnRun').addEventListener('click', runAll);
+document.getElementById('btnReroll').addEventListener('click', ()=>{
+  document.getElementById('seed').value = (+document.getElementById('seed').value)+1; runAll();
+});
+['drawDiscs','showIds','extraTables','centerDomain','detMIS','mPerEdge','includeEnds']
+  .forEach(id => document.getElementById(id).addEventListener('change', runAll));
+
+/* boot */
+runAll();
+</script>
+</body>
+</html>
